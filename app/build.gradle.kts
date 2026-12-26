@@ -9,7 +9,8 @@ android {
         applicationId = "br.assistente.voz"
         minSdk = 26
         targetSdk = 34
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        // Soma 100 para continuar maior que as versões já instaladas se o repositório for recriado.
+        versionCode = 100 + (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInt()
         versionName = "1.0.$versionCode"
     }
     // A chave pessoal nunca fica no repositório: vem de variáveis de ambiente (segredos do GitHub).
