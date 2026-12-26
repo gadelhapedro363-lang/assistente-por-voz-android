@@ -5,6 +5,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 
@@ -67,10 +68,21 @@ class Dados(ctx: Context) {
 fun leNotificacoes(ctx: Context): Boolean =
     runCatching { ctx.packageManager.getServiceInfo(ComponentName(ctx, OuvinteNotificacoes::class.java), 0) }.isSuccess
 
-fun textoResumo(ctx: Context, agora: LocalDateTime = LocalDateTime.now()): String {
+fun textoAgenda(ctx: Context, de: LocalDate, dias: Int, hoje: LocalDate): String =
+    runCatching { Textos.agenda(Calendario.ver(ctx, de, dias), de, dias, hoje) }.getOrDefault("Não consegui abrir a agenda do celular.")
+
+/** Não lidos do Gmail, ou o motivo de não ter conseguido. Usa a internet: chamar fora da tela principal. */
+fun textoEmails(ctx: Context): String {
+    val (endereco, senha) = Cofre(ctx).lerCorreio() ?: return "Não consegui abrir a senha do Gmail. Ligue de novo na tela inicial do app."
+    return runCatching { Textos.emails(Correio.ler(endereco, senha)) }.getOrElse { (it as? Correio.Falha)?.aviso ?: "Não consegui ler os e-mails." }
+}
+
+fun textoResumo(ctx: Context, agora: LocalDateTime = LocalDateTime.now(), emails: String? = null): String {
     val d = Dados(ctx)
     return Textos.resumo(
         d.lembretes().filter { it.quando.toLocalDate() == agora.toLocalDate() },
-        if (leNotificacoes(ctx)) d.mensagensDesde(Textos.inicioDoResumo(agora)) else null
+        if (leNotificacoes(ctx)) d.mensagensDesde(Textos.inicioDoResumo(agora)) else null,
+        if (Calendario.liberado(ctx)) textoAgenda(ctx, agora.toLocalDate(), 1, agora.toLocalDate()) else null,
+        emails
     )
 }

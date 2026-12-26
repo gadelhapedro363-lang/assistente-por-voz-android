@@ -12,7 +12,11 @@ sealed class Comando {
     /** O app Relógio só aceita o próximo horário, não uma data distante. */
     object AlarmeLonge : Comando()
     data class Lembrete(val texto: String, val quando: LocalDateTime) : Comando()
-    data class FaltaHora(val pedido: String) : Comando()
+    data class FaltaHora(val pedido: String, val agenda: Boolean = false) : Comando()
+    data class Compromisso(val texto: String, val quando: LocalDateTime) : Comando()
+    data class VerAgenda(val dia: LocalDate, val dias: Int = 1) : Comando()
+    object MudarAgenda : Comando()
+    object VerEmails : Comando()
     object HorarioPassado : Comando()
     object QuemMandou : Comando()
     object Resumo : Comando()
@@ -20,8 +24,9 @@ sealed class Comando {
     data class Desconhecido(val texto: String) : Comando()
 }
 
+private val acentos = Regex("\\p{M}+")
 fun normalizar(s: String): String =
-    Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+    Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(acentos, "")
 
 /** Entende frases prontas em português, sem internet e sem IA. */
 object Interprete {
@@ -43,6 +48,8 @@ object Interprete {
     private val cortesia = setOf("por", "favor", "ei", "oi", "ola", "quero", "queria", "pode", "agora", "assistente")
     private val verbosLigar = setOf("liga", "ligar", "ligue", "telefona", "telefonar", "telefone", "chama", "chamar", "chame", "disca", "discar", "disque")
     private val verbosEnviar = setOf("manda", "mandar", "mande", "envia", "enviar", "envie", "responde", "responder", "responda", "escreve", "escrever", "escreva")
+    private val verbosMarcar = setOf("marca", "marcar", "marque", "agenda", "agendar", "agende")
+    private val verbosAnotar = setOf("anota", "anotar", "anote", "coloca", "colocar", "coloque", "bota", "botar", "bote", "poe", "adiciona", "adicionar", "adicione", "cria", "criar", "crie", "novo")
     private val podeSeguirHora = setOf("hora", "horas", "e", "da", "de", "do", "para", "pra", "hoje", "amanha", "em", "no", "na", "que", "depois", "dia") + dias.keys
 
     /** Com [ia] ligada, só fica com o que é claramente um comando; o resto vai para a inteligência. */
@@ -57,10 +64,12 @@ object Interprete {
         val quem = "quem" in t && (t.any { it.startsWith("mensage") } || curto && t.any { it == "mandou" || !ia && it == "escreveu" })
         val gatilho = if (quem) 0 else tamanhoGatilhoLembrete(t)
         if (gatilho > 0) return lembrete(orig.drop(gatilho), t.drop(gatilho), agora, texto)
-        if (!quem && !(ia && t.any { it.startsWith("escrev") }) && t.any { it in verbosEnviar } && t.any { it.startsWith("mensage") || it.startsWith("whats") || it == "zap" || it == "sms" })
+        if (!quem && !(ia && t.any { it.startsWith("escrev") }) && t.any { it in verbosEnviar } && t.any { it.startsWith("mensage") || it.startsWith("whats") || it == "zap" || it == "sms" || ehEmail(it) })
             return Comando.PedidoDeEnvio
         if (t.any { it.startsWith("alarme") || it == "despertador" || it in setOf("acorda", "acorde", "acordar") || it == "despertar" || it == "desperte" })
             return alarme(t, agora, texto)
+        if (curto && t.any(::ehEmail)) return Comando.VerEmails
+        agenda(orig, t, agora, texto, ia)?.let { return it }
         if (quem || curto && t.any { it.startsWith("mensage") }) return Comando.QuemMandou
         if ("resumo" in t && (!ia || t.size <= 2 || "dia" in t && curto)) return Comando.Resumo
 
@@ -72,6 +81,36 @@ object Interprete {
             if (resto.isNotEmpty()) return Comando.Ligar(resto.joinToString(" "))
         }
         return Comando.Desconhecido(texto)
+    }
+
+    private fun ehEmail(p: String) = p in setOf("email", "emails", "e-mail", "e-mails", "gmail")
+
+    private fun agenda(orig: List<String>, t: List<String>, agora: LocalDateTime, texto: String, ia: Boolean): Comando? {
+        val fala = t.any { it == "agenda" || it == "calendario" || it.startsWith("compromisso") }
+        val m = momento(t)
+        if (t[0].startsWith("desmar") || fala && t.any { it.startsWith("apag") || it.startsWith("cancel") || it.startsWith("remov") || it.startsWith("exclu") }) return Comando.MudarAgenda
+        val anotar = fala && t[0] in verbosAnotar
+        // "agenda de amanhã" é consulta; "agenda dentista amanhã às 15h" é para marcar.
+        val marcar = t[0] in verbosMarcar && (t[0] != "agenda" || m?.hora != null)
+        if (anotar || marcar && (!ia || fala || m != null)) {
+            val fora = orig.indices.filter { i ->
+                i == 0 || t[i] in setOf("agenda", "calendario") || t[i].startsWith("compromisso") ||
+                    t[i] in setOf("na", "no", "minha", "meu") && t.drop(i + 1).take(2).any { it == "agenda" || it == "calendario" }
+            }.toMutableSet()
+            var i = 1
+            while (i in t.indices && (i in fora || t[i] in setOf("um", "uma", "o", "a", "novo", "nova", "para", "pra", "de"))) { if (relogio(t, i, false, emptySet()) != null) break; fora += i; i++ }
+            val fica = orig.indices.filter { it !in fora }
+            return when (val c = lembrete(fica.map { orig[it] }, fica.map { t[it] }, agora, texto)) {
+                is Comando.Lembrete -> Comando.Compromisso(if (c.texto == "Lembrete") "Compromisso" else c.texto, c.quando)
+                is Comando.FaltaHora -> Comando.FaltaHora(texto, agenda = true)
+                else -> c
+            }
+        }
+        val pergunta = t.size <= 7 && "que" in t && "tenho" in t && (m?.dia != null || "semana" in t || t.last() == "tenho")
+        if (!pergunta && !(fala && (!ia || t.size <= 7))) return null
+        val hoje = agora.toLocalDate()
+        if ("semana" in t || t.any { it.startsWith("proximo") } && m?.dia == null) return Comando.VerAgenda(hoje, 7)
+        return Comando.VerAgenda(m?.dia?.invoke(hoje) ?: hoje)
     }
 
     private fun tamanhoGatilhoLembrete(t: List<String>): Int {
@@ -103,7 +142,9 @@ object Interprete {
         return Comando.Lembrete(oque, quando)
     }
 
-    private fun alarme(t: List<String>, agora: LocalDateTime, texto: String): Comando {
+    private fun alarme(falado: List<String>, agora: LocalDateTime, texto: String): Comando {
+        // Em "marque um alarme às 6", "um" não é a hora.
+        val t = falado.filterIndexed { i, p -> !(p == "um" && falado.getOrNull(i + 1)?.let { it.startsWith("alarme") || it == "despertador" || it == "novo" } == true) }
         val m = momento(t, soltos = true) ?: return Comando.FaltaHora(texto)
         m.emMinutos?.let {
             if (it >= 24 * 60) return Comando.AlarmeLonge

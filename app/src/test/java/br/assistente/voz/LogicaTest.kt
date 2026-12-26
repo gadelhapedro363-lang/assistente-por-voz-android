@@ -76,6 +76,32 @@ class LogicaTest {
         assertEquals(Comando.PedidoDeEnvio, ia("mande uma mensagem para o João no WhatsApp"))
     }
 
+    @Test fun agendaEEmail() {
+        val hoje = agora.toLocalDate()
+        for (f in listOf("minha agenda", "o que eu tenho hoje", "qual é a minha agenda de hoje", "o que tenho na agenda hoje?")) assertEquals(f, Comando.VerAgenda(hoje), i(f))
+        for (f in listOf("o que tenho amanhã", "agenda de amanhã", "tenho algum compromisso amanhã?")) assertEquals(f, Comando.VerAgenda(hoje.plusDays(1)), i(f))
+        assertEquals(Comando.VerAgenda(hoje.plusDays(2)), i("agenda de segunda-feira"))
+        assertEquals(Comando.VerAgenda(hoje, 7), i("agenda da semana"))
+        assertEquals(Comando.VerAgenda(hoje, 7), i("próximos compromissos"))
+        fun marca(f: String, texto: String, q: LocalDateTime) = assertEquals(f, Comando.Compromisso(texto, q), i(f))
+        marca("marque dentista amanhã às 15h", "Dentista", em(12, 27, 15))
+        marca("marcar uma reunião com a Ana segunda-feira às 10 da manhã", "Reunião com a Ana", em(12, 28, 10))
+        marca("agenda dentista amanhã às 15h", "Dentista", em(12, 27, 15))
+        marca("coloque na minha agenda almoço com João amanhã ao meio-dia", "Almoço com João", em(12, 27, 12))
+        marca("anote na agenda às 18h buscar o bolo", "Buscar o bolo", em(12, 26, 18))
+        marca("marque um compromisso amanhã às 9", "Compromisso", em(12, 27, 9))
+        assertEquals(Comando.FaltaHora("marque dentista amanhã", agenda = true), i("marque dentista amanhã"))
+        marca("marque dentista amanhã às 15h", "Dentista", em(12, 27, 15))
+        for (f in listOf("apague o compromisso de amanhã", "desmarque a reunião")) assertEquals(f, Comando.MudarAgenda, i(f))
+        for (f in listOf("tenho e-mail novo?", "ler meus e-mails", "quem me mandou email", "gmail")) assertEquals(f, Comando.VerEmails, i(f))
+        assertEquals(Comando.PedidoDeEnvio, i("envie um e-mail para o João"))
+        lembra("me lembre de marcar consulta amanhã às 9", "Marcar consulta", em(12, 27, 9))
+        lembra("me lembre de responder o e-mail da Ana às 18h", "Responder o e-mail da Ana", em(12, 26, 18))
+        assertEquals(Comando.Alarme(6, 30), i("marque um alarme às 6 e meia"))
+        assertTrue(Interprete.interpretar("marca de carro mais vendida no Brasil", agora, ia = true) is Comando.Desconhecido)
+        assertTrue(Interprete.interpretar("escreva um e-mail pedindo férias para meu chefe", agora, ia = true) is Comando.Desconhecido)
+    }
+
     @Test fun nuncaEnvia() {
         assertEquals(Comando.PedidoDeEnvio, i("mande uma mensagem para o João"))
         assertEquals(Comando.PedidoDeEnvio, i("responde a Maria no WhatsApp"))

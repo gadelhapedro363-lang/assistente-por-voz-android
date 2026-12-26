@@ -8,7 +8,7 @@ data class Mensagem(val nome: String, val app: String, val quando: LocalDateTime
 
 object Textos {
     fun ajuda(mensagens: Boolean) = "Diga, por exemplo: ligar para Maria, alarme às seis e meia, " +
-        "me lembre de pagar a luz amanhã às nove, ${if (mensagens) "quem mandou mensagem, " else ""}ou resumo."
+        "me lembre de pagar a luz amanhã às nove, o que tenho amanhã, tenho e-mail novo, ${if (mensagens) "quem mandou mensagem, " else ""}ou resumo."
     private val ignorados = setOf("whatsapp", "whatsapp business", "telegram", "instagram", "messenger", "voce", "you", "eu", "mensagens")
 
     /** Título da notificação -> nome de quem escreveu; null quando não é uma pessoa ou grupo. */
@@ -42,10 +42,31 @@ object Textos {
         return "Mandaram mensagem: $nomes${if (resto > 0) "; e mais $resto" else ""}."
     }
 
-    fun resumo(lembretes: List<Lembrete>, mensagens: List<Mensagem>?): String {
+    fun agenda(lista: List<Compromisso>, de: LocalDate, dias: Int, hoje: LocalDate): String {
+        val periodo = when { dias > 1 -> "nos próximos $dias dias"; de == hoje -> "hoje"; de == hoje.plusDays(1) -> "amanhã"; else -> "dia %02d/%02d".format(de.dayOfMonth, de.monthValue) }
+        if (lista.isEmpty()) return "Nada na agenda $periodo."
+        val itens = lista.take(12).joinToString("; ") { c ->
+            when {
+                dias == 1 -> if (c.diaInteiro) "${c.titulo}, o dia todo" else "${hora(c.inicio)}, ${c.titulo}"
+                c.diaInteiro -> quando(c.inicio, hoje).substringBefore(" às") + ", ${c.titulo}, o dia todo"
+                else -> "${quando(c.inicio, hoje)}, ${c.titulo}"
+            }
+        }
+        val resto = lista.size - 12
+        return "Na agenda $periodo: $itens${if (resto > 0) "; e mais $resto" else ""}."
+    }
+
+    fun emails(c: Caixa): String {
+        if (c.total == 0) return "Nenhum e-mail novo nos últimos 3 dias."
+        val itens = c.recentes.joinToString("; ") { "de ${it.de.take(60)}" + if (it.assunto.isEmpty()) "" else ", sobre ${it.assunto.take(100)}" }
+        val resto = c.total - c.recentes.size
+        return "Você tem ${if (c.total == 1) "1 e-mail não lido" else "${c.total} e-mails não lidos"}: $itens${if (resto > 0) "; e mais $resto" else ""}."
+    }
+
+    fun resumo(lembretes: List<Lembrete>, mensagens: List<Mensagem>?, agenda: String? = null, emails: String? = null): String {
         val l = if (lembretes.isEmpty()) "Nenhum lembrete para hoje."
         else "Lembretes de hoje: " + lembretes.sortedBy { it.quando }.joinToString("; ") { "${hora(it.quando)}, ${it.texto}" } + "."
-        return if (mensagens == null) l else "$l\n${mensagens(mensagens)}"
+        return listOfNotNull(agenda, l, mensagens?.let(::mensagens), emails).joinToString("\n")
     }
 
     /** O resumo cobre desde as 19h do dia anterior. */

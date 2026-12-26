@@ -22,14 +22,19 @@ Ele barra apps baixados da internet que pedem acesso às notificações. Use **M
 | Ligar | "Ligar para Maria" |
 | Alarme (próximas 24 horas) | "Alarme às 6 e meia", "me acorde às 7" |
 | Lembrete | "Me lembre de pagar a luz amanhã às 9", "me lembre em 20 minutos de tirar o bolo" |
+| Agenda | "O que tenho amanhã?", "agenda da semana", "marque dentista amanhã às 15h" |
+| Gmail | "Tenho e-mail novo?" |
 | Mensagens | "Quem me mandou mensagem?" |
 | Resumo | "Resumo" (também chega sozinho às 7h) |
 
 Se o nome falado não for exatamente o do contato, o app mostra as opções e espera você tocar.
 
 ## Privacidade
-- Não envia nem responde mensagens. Não tem permissão de SMS nem de acessibilidade. A internet serve para baixar a atualização do próprio app e, se você ligar, para a inteligência. Um teste automático confere isso a cada versão.
+- Não envia nem responde mensagens. Não tem permissão de SMS nem de acessibilidade. A internet serve para baixar a atualização do próprio app e, se você ligar, para a inteligência e para ler o Gmail. Um teste automático confere isso a cada versão.
 - Das notificações, usa só o nome de quem escreveu. Guarda nome, aplicativo e horário por 48 horas, apenas no celular.
+- Agenda (opcional): lê e marca compromissos na agenda do próprio celular. Não muda nem apaga nada.
+- Gmail (opcional): lê só remetente e assunto dos não lidos dos últimos 3 dias, direto do Google, sem marcar como lido e sem enviar nada. Usa uma *senha de app*, que fica cifrada no celular. Essa senha, em si, daria acesso à caixa inteira; por isso nunca a compartilhe, e cancele em `myaccount.google.com/apppasswords` se perder o celular.
+- Nada da agenda nem do Gmail vai para a inteligência.
 - A voz vira texto pelo reconhecimento do próprio celular (normalmente do Google), que pode usar a internet.
 
 ## Inteligência (opcional)

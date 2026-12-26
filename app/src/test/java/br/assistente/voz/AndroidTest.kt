@@ -46,11 +46,11 @@ class AndroidTest {
         assertTrue(fontes.size > 10)
         for (f in fontes) for (proibido in listOf("RemoteInput", "SmsManager", "AccessibilityService", "ACTION_SEND", "wa.me", "smsto", "EXTRA_TEXT", "EXTRA_BIG_TEXT", "notification.actions"))
             assertFalse("${f.name} usa $proibido", proibido in f.readText())
-        // A internet só aparece no atualizador (só baixa) e na inteligência (só fala com a Anthropic).
+        // A internet só aparece no atualizador (só baixa) e na inteligência (só fala com a Anthropic) e no correio (só lê o Gmail).
         for (f in fontes.filter { it.extension == "kt" }) {
-            if (f.name !in setOf("Atualizador.kt", "Inteligencia.kt")) for (rede in listOf("java.net", "HttpURLConnection", "Socket", "WebView", "DownloadManager"))
+            if (f.name !in setOf("Atualizador.kt", "Inteligencia.kt", "Correio.kt")) for (rede in listOf("java.net", "HttpURLConnection", "Socket", "WebView", "DownloadManager"))
                 assertFalse("${f.name} usa $rede", rede in f.readText())
-            if (f.name != "Inteligencia.kt") for (envio in listOf("doOutput", "outputStream", "requestMethod")) assertFalse("${f.name} usa $envio", envio in f.readText())
+            if (f.name !in setOf("Inteligencia.kt", "Correio.kt")) for (envio in listOf("doOutput", "outputStream", "requestMethod")) assertFalse("${f.name} usa $envio", envio in f.readText())
         }
     }
 
@@ -127,6 +127,163 @@ class AndroidTest {
         val (pedidos, _) = conversar(resposta("end_turn", """{"type":"text","text":"Oi"}"""))
         val nomes = pedidos[0].getJSONArray("tools").let { t -> (0 until t.length()).map { t.getJSONObject(it).getString("name") } }
         assertEquals(listOf("web_search", "web_fetch", "criar_lembrete", "listar_lembretes", "apagar_lembrete", "criar_alarme", "ligar"), nomes)
+    }
+
+    private val cabecalhos = listOf(
+        7L to "From: =?UTF-8?B?Sm/Do28=?= Silva <joao@x.br>\r\nSubject: =?utf-8?Q?Reuni=C3=A3o_de?=\r\n =?utf-8?Q?_amanh=C3?= =?utf-8?Q?=A3?=\r\n\r\n",
+        9L to "From: loja@y.br\r\nSubject: Pedido {12}\r\n\r\n")
+
+    /** Servidor IMAP de mentira; devolve o que foi lido e os comandos recebidos. */
+    private fun gmail(aceita: Boolean = true): MutableList<String> {
+        val pedidos = mutableListOf<String>()
+        Correio.conectar = {
+            val respostas = java.io.PipedOutputStream()
+            val entrada = java.io.PipedInputStream(respostas, 64 * 1024)
+            respostas.write("* OK Gimap ready\r\n".toByteArray())
+            val saida = object : java.io.ByteArrayOutputStream() {
+                override fun flush() {
+                    val l = toString().trim(); reset()
+                    val (marca, c) = l.split(" ", limit = 2)
+                    pedidos += c
+                    respostas.write(when {
+                        c.startsWith("LOGIN") && !aceita -> "$marca NO [AUTHENTICATIONFAILED] Invalid credentials\r\n"
+                        c.startsWith("UID SEARCH") -> "* SEARCH 7 9\r\n$marca OK\r\n"
+                        c.startsWith("UID FETCH") -> cabecalhos.joinToString("") { (u, h) -> "* 1 FETCH (UID $u BODY[HEADER.FIELDS (FROM SUBJECT)] {${h.toByteArray().size}}\r\n$h)\r\n" } + "$marca OK\r\n"
+                        else -> "* 2 EXISTS\r\n$marca OK\r\n"
+                    }.toByteArray()); respostas.flush()
+                }
+            }
+            Correio.Conexao(entrada, saida) {}
+        }
+        return pedidos
+    }
+
+    @Test fun correioSoLeRemetenteEAssunto() {
+        val pedidos = gmail()
+        val c = Correio.ler("eu@gmail.com", "abcdefghijklmnop")
+        assertEquals(Caixa(2, listOf(Email("loja@y.br", "Pedido {12}"), Email("João Silva", "Reunião de amanhã"))), c)
+        assertEquals("Você tem 2 e-mails não lidos: de loja@y.br, sobre Pedido {12}; de João Silva, sobre Reunião de amanhã.", Textos.emails(c))
+        assertEquals(listOf("LOGIN", "EXAMINE", "UID SEARCH", "UID FETCH", "LOGOUT"), pedidos.map { p -> p.split(" ").let { if (it[0] == "UID") "UID ${it[1]}" else it[0] } })
+        assertTrue(pedidos.single { "FETCH" in it }.endsWith("(UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])"))
+        val fonte = File("src/main/java/br/assistente/voz/Correio.kt").readText()
+        for (p in listOf("STORE", "APPEND", "EXPUNGE", "SELECT", "COPY", "MOVE", "DELETE", "smtp", "SMTP", "BODY[")) assertFalse(p, p in fonte)
+        assertEquals(1, Regex("[a-z]+\\.gmail\\.com").findAll(fonte).count())
+    }
+
+    @Test fun correioRecusado() {
+        gmail(aceita = false)
+        val e = assertThrows(Correio.Falha::class.java) { Correio.ler("eu@gmail.com", "abcdefghijklmnop") }
+        assertTrue("não aceitou" in e.aviso)
+        Correio.conectar = { throw java.net.UnknownHostException() }
+        assertTrue("internet" in assertThrows(Correio.Falha::class.java) { Correio.ler("eu@gmail.com", "abcdefghijklmnop") }.aviso)
+        assertEquals("abcdefghijklmnop", Correio.limparSenha("abcd efgh ijkl mnop"))
+        assertNull(Correio.limparSenha("MinhaSenha123"))
+        assertFalse(Correio.enderecoValido("eu\" x@gmail.com"))
+    }
+
+    @Test fun semGmailLigadoExplicaComoLigar() {
+        val a = digitar("tenho e-mail novo?")
+        assertTrue(textos(a.window.decorView).any { "Ligar o Gmail" in it })
+    }
+
+    /** Agenda do celular de mentira. */
+    class AgendaFalsa : android.content.ContentProvider() {
+        override fun onCreate() = true
+        override fun getType(u: android.net.Uri) = null
+        override fun delete(u: android.net.Uri, s: String?, a: Array<String>?): Int = throw AssertionError("apagou")
+        override fun update(u: android.net.Uri, v: android.content.ContentValues?, s: String?, a: Array<String>?): Int = throw AssertionError("mudou")
+        override fun insert(u: android.net.Uri, v: android.content.ContentValues?): android.net.Uri { criados += u.lastPathSegment!! to v!!; return android.content.ContentUris.withAppendedId(u, 5) }
+        override fun query(u: android.net.Uri, p: Array<String>?, s: String?, a: Array<String>?, o: String?) = android.database.MatrixCursor(p!!).apply {
+            if (u.path!!.startsWith("/calendars")) { addRow(arrayOf(1, "LOCAL", "x", "x")); addRow(arrayOf(2, "com.google", "eu@g", "feriados")); addRow(arrayOf(3, "com.google", "eu@g", "eu@g")) }
+            else eventos.forEach { addRow(it) }
+        }
+        companion object { val criados = mutableListOf<Pair<String, android.content.ContentValues>>(); var eventos = listOf<Array<Any?>>() }
+    }
+
+    private fun agendaFalsa() {
+        AgendaFalsa.criados.clear(); AgendaFalsa.eventos = emptyList()
+        Robolectric.setupContentProvider(AgendaFalsa::class.java, "com.android.calendar")
+        shadowOf(app).grantPermissions(*Calendario.PERMISSOES)
+    }
+
+    @Test fun marcaNaAgendaPrincipal() {
+        agendaFalsa()
+        digitar("marque dentista amanhã às 15h")
+        val (onde, v) = AgendaFalsa.criados[0]
+        val q = LocalDateTime.now().toLocalDate().plusDays(1).atTime(15, 0)
+        assertEquals("events", onde)
+        assertEquals(listOf<Any?>(3L, "Dentista", q.millis(), q.plusHours(1).millis()), listOf("calendar_id", "title", "dtstart", "dtend").map { v.get(it) })
+        assertEquals("reminders", AgendaFalsa.criados[1].first)
+        assertTrue(Dados(app).lembretes().isEmpty())
+    }
+
+    @Test fun leAAgendaSemErrarODiaInteiro() {
+        agendaFalsa()
+        val d = LocalDateTime.now().toLocalDate()
+        fun utc(x: java.time.LocalDate) = x.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+        AgendaFalsa.eventos = listOf(
+            arrayOf("Ontem", utc(d.minusDays(1)), utc(d), 1, 0, 1), arrayOf("Feriado", utc(d), utc(d.plusDays(1)), 1, 0, 1), arrayOf("Amanhã", utc(d.plusDays(1)), utc(d.plusDays(2)), 1, 0, 1),
+            arrayOf("Recusada", d.atTime(9, 0).millis(), d.atTime(10, 0).millis(), 0, 2, 1), arrayOf("Reunião", d.atTime(14, 30).millis(), d.atTime(15, 0).millis(), 0, 1, 1))
+        assertEquals("Na agenda hoje: Feriado, o dia todo; 14h30, Reunião.", textoAgenda(app, d, 1, d))
+        assertTrue(textoResumo(app).startsWith("Na agenda hoje: Feriado"))
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        esperar { textos(a.window.decorView).any { "14h30, Reunião" in it } }
+    }
+
+    private fun esperar(ok: () -> Boolean) {
+        for (i in 1..200) { shadowOf(android.os.Looper.getMainLooper()).idle(); if (ok()) return; Thread.sleep(10) }
+        fail("não aconteceu")
+    }
+
+    class ContatosFalsos : android.content.ContentProvider() {
+        override fun onCreate() = true
+        override fun getType(u: android.net.Uri) = null
+        override fun delete(u: android.net.Uri, s: String?, a: Array<String>?) = 0
+        override fun update(u: android.net.Uri, v: android.content.ContentValues?, s: String?, a: Array<String>?) = 0
+        override fun insert(u: android.net.Uri, v: android.content.ContentValues?) = null
+        override fun query(u: android.net.Uri, p: Array<String>?, s: String?, a: Array<String>?, o: String?): android.database.Cursor {
+            assertNotSame("contatos lidos na tela principal", android.os.Looper.getMainLooper(), android.os.Looper.myLooper())
+            return android.database.MatrixCursor(p!!).apply { for (i in 1..3000) addRow(arrayOf("Pessoa $i", "1190000$i", 2, null, 0)); addRow(arrayOf("Maria", "11999990001", 2, null, 0)) }
+        }
+    }
+
+    @Test fun ligaParaOContatoSemCongelarESemFecharAntesDaHora() {
+        Robolectric.setupContentProvider(ContatosFalsos::class.java, "com.android.contacts")
+        shadowOf(app).grantPermissions("android.permission.READ_CONTACTS", "android.permission.CALL_PHONE")
+        val a = digitar("ligar para Maria")
+        var i: Intent? = null
+        esperar { i = shadowOf(app).nextStartedActivity; i != null }
+        assertEquals(Intent.ACTION_CALL to "tel:11999990001", i!!.action to i!!.dataString)
+        assertFalse(a.isFinishing)
+        // A ligação não assumiu a tela: oferece o discador.
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(6))
+        assertTrue(textos(a.window.decorView).any { "Abrir no telefone" in it })
+    }
+
+    private fun ouvindo(): Pair<VozActivity, org.robolectric.shadows.ShadowSpeechRecognizer> {
+        org.robolectric.shadows.ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(true)
+        val f = android.content.IntentFilter(android.speech.RecognitionService.SERVICE_INTERFACE)
+        val s = android.content.ComponentName("com.fabricante", "com.fabricante.Voz")
+        shadowOf(app.packageManager).run { addServiceIfNotPresent(s); addIntentFilterForService(s, f) }
+        val a = digitar()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        return a to shadowOf(org.robolectric.shadows.ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+    }
+
+    @Test fun naoTravaQuandoOServicoDeVozNaoResponde() {
+        val (a, r) = ouvindo()
+        r.triggerOnEndOfSpeech()
+        assertTrue(textos(a.window.decorView).any { "Entendendo" in it })
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(6))
+        assertTrue(textos(a.window.decorView).any { "não respondeu" in it })
+    }
+
+    @Test fun usaOQueJaOuviuQuandoOResultadoFinalNaoChega() {
+        val (_, r) = ouvindo()
+        r.triggerOnPartialResults(android.os.Bundle().apply { putStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("alarme às 6 e meia")) })
+        r.triggerOnEndOfSpeech()
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(6))
+        assertEquals(AlarmClock.ACTION_SET_ALARM, shadowOf(app).nextStartedActivity.action)
     }
 
     private fun resposta(parada: String, vararg blocos: String) = """{"stop_reason":"$parada","content":[${blocos.joinToString(",")}],"usage":{"input_tokens":1000,"output_tokens":100}}"""

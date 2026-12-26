@@ -6,6 +6,7 @@ import android.Manifest.permission.RECORD_AUDIO
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -17,6 +18,7 @@ import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.speech.RecognitionListener
+import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.content.res.ColorStateList
@@ -52,6 +54,12 @@ class VozActivity : Activity() {
     private lateinit var voz: Voz
     private val ui = Handler(Looper.getMainLooper())
     private var reconhecedor: SpeechRecognizer? = null
+    private var escuta: Escuta? = null
+    private val vigia = Runnable { semResposta() }
+    private var servico = 0
+    private var telefonando = false
+    private var naFrente = false
+    private var conferirLigacao: Runnable? = null
     private var pendente: String? = null
     private var inteligencia: Inteligencia? = null
     private var pedidoAtual = 0
@@ -70,9 +78,10 @@ class VozActivity : Activity() {
         ui.removeCallbacksAndMessages(null)
         voz.calar()
         pendente = null
+        telefonando = false
         pedidoAtual++
         inteligencia = null // conversa nova a cada abertura
-        if (i.action == RESUMO) responder(textoResumo(this), fechar = false) else ouvir()
+        if (i.action == RESUMO) resumir() else ouvir()
     }
 
     private fun montarTela() {
@@ -195,8 +204,10 @@ class VozActivity : Activity() {
         status.textSize = 34f
         recuarOnda(false)
         status.text = if (pendente == null) "Pode falar…" else "Que horas?"
-        reconhecedor = SpeechRecognizer.createSpeechRecognizer(this).apply {
-            setRecognitionListener(Escuta())
+        val s = servicosDeVoz().let { it.getOrNull(servico.coerceAtMost(it.lastIndex)) }
+        vigiar(8)
+        reconhecedor = SpeechRecognizer.createSpeechRecognizer(this, s).apply {
+            setRecognitionListener(Escuta().also { escuta = it })
             startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
@@ -205,32 +216,58 @@ class VozActivity : Activity() {
         }
     }
 
+    /** O do Google primeiro: em alguns celulares o serviço padrão é o do fabricante e não responde em português. Null é o padrão. */
+    private fun servicosDeVoz(): List<ComponentName?> {
+        val google = packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
+            .map { ComponentName(it.serviceInfo.packageName, it.serviceInfo.name) }
+            .firstOrNull { it.packageName == "com.google.android.googlequicksearchbox" }
+        return listOfNotNull(google) + null
+    }
+
+    private fun vigiar(segundos: Long) { ui.removeCallbacks(vigia); ui.postDelayed(vigia, segundos * 1000) }
+
+    /** O serviço de voz não respondeu: usa o que já tinha ouvido, tenta o outro serviço ou avisa. Nunca fica esperando. */
+    private fun semResposta() {
+        val ouviu = escuta?.parcial.orEmpty()
+        parar()
+        when {
+            ouviu.isNotBlank() -> entender(listOf(ouviu))
+            servico < servicosDeVoz().lastIndex -> { servico++; ouvir() }
+            else -> { servico = 0; status.textSize = 22f; status.text = "O reconhecimento de voz do celular não respondeu. Toque no microfone para tentar de novo ou escreva o pedido." }
+        }
+    }
+
     private inner class Escuta : RecognitionListener {
-        override fun onReadyForSpeech(p: Bundle?) {}
-        override fun onBeginningOfSpeech() {}
-        override fun onRmsChanged(v: Float) = onda.ouvir(v)
+        var parcial = ""
+        private val vale get() = escuta === this
+        override fun onReadyForSpeech(p: Bundle?) { if (vale) vigiar(15) }
+        override fun onBeginningOfSpeech() { if (vale) vigiar(30) }
+        override fun onRmsChanged(v: Float) { if (vale) onda.ouvir(v) }
         override fun onBufferReceived(b: ByteArray?) {}
-        override fun onEndOfSpeech() { status.text = "Entendendo…" }
+        override fun onEndOfSpeech() { if (vale) { status.text = "Entendendo…"; vigiar(5) } }
         override fun onEvent(t: Int, p: Bundle?) {}
-        override fun onPartialResults(p: Bundle?) { textos(p).firstOrNull()?.let { ouvido.text = it } }
-        override fun onResults(r: Bundle?) { parar(); entender(textos(r)) }
+        override fun onPartialResults(p: Bundle?) { if (vale) textos(p).firstOrNull()?.let { parcial = it; ouvido.text = it } }
+        override fun onResults(r: Bundle?) { if (vale) { parar(); entender(textos(r).ifEmpty { listOf(parcial).filter { it.isNotBlank() } }) } }
         override fun onError(e: Int) {
+            if (!vale) return
+            val semFala = e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+            if (parcial.isNotBlank() || !semFala && servico < servicosDeVoz().lastIndex) return semResposta()
             parar()
             status.text = when (e) {
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER ->
                     "O reconhecimento de voz precisa de internet agora."
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Libere o microfone para o app do Google também."
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Não ouvi nada. Toque em Falar."
-                else -> "Não consegui ouvir (erro $e). Toque em Falar."
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Não ouvi nada. Toque no microfone."
+                else -> "Não consegui ouvir (erro $e). Toque no microfone."
             }
         }
         private fun textos(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().filter { it.isNotBlank() }
     }
 
-    private fun parar() { reconhecedor?.destroy(); reconhecedor = null; onda.descansar() }
+    private fun parar() { ui.removeCallbacks(vigia); escuta = null; reconhecedor?.destroy(); reconhecedor = null; onda.descansar() }
 
     private fun entender(textos: List<String>) {
-        if (textos.isEmpty()) { status.text = "Não ouvi nada. Toque em Falar."; return }
+        if (textos.isEmpty()) { status.text = "Não ouvi nada. Toque no microfone."; return }
         opcoes.removeAllViews()
         pedidoAtual++
         val ia = Cofre(this).temChave
@@ -242,7 +279,7 @@ class VozActivity : Activity() {
         val (frase, comando) = lidas.firstOrNull { it.second !is Comando.Desconhecido && it.second !is Comando.FaltaHora }
             ?: lidas.firstOrNull { it.second is Comando.FaltaHora } ?: lidas.first()
         ouvido.text = "“$frase”"
-        if (ia && (comando is Comando.Desconhecido || comando is Comando.FaltaHora)) return pensar(textos.first())
+        if (ia && (comando is Comando.Desconhecido || comando is Comando.FaltaHora && !comando.agenda)) return pensar(textos.first())
         executar(comando, agora, jaPerguntou = pedido != null)
     }
 
@@ -265,10 +302,42 @@ class VozActivity : Activity() {
             Comando.AlarmeLonge -> responder("O relógio só aceita alarme para as próximas 24 horas. Para outro dia, peça um lembrete.", fechar = false)
             Comando.HorarioPassado -> responder("Esse horário já passou.", fechar = false)
             Comando.QuemMandou -> responder(if (!leNotificacoes(this)) "A versão leve não vê quem mandou mensagem." else Textos.mensagens(Dados(this).mensagensDesde(Textos.inicioDoResumo(agora))), fechar = false)
-            Comando.Resumo -> responder(textoResumo(this, agora), fechar = false)
-            Comando.PedidoDeEnvio -> responder("Eu nunca envio mensagens. Só aviso quem escreveu.", fechar = false)
+            Comando.Resumo -> resumir()
+            is Comando.Compromisso -> comPermissao(*Calendario.PERMISSOES, falta = SEM_AGENDA) {
+                val ok = runCatching { Calendario.criar(this, c.texto, c.quando) }.getOrDefault(false)
+                if (ok) responder("Marquei na agenda ${Textos.quando(c.quando, agora.toLocalDate())}: ${c.texto}. Você será avisado ${Calendario.AVISO_MINUTOS} minutos antes.")
+                else responder("Não encontrei uma agenda neste celular. Abra o Google Agenda uma vez e tente de novo.", fechar = false)
+            }
+            is Comando.VerAgenda -> comPermissao(*Calendario.PERMISSOES, falta = SEM_AGENDA) {
+                emFundo("Olhando sua agenda…", { textoAgenda(it, c.dia, c.dias, agora.toLocalDate()) }) { responder(it, fechar = false) }
+            }
+            Comando.MudarAgenda -> responder("Eu só leio e marco compromissos. Para mudar ou apagar, abra o Google Agenda.", fechar = false)
+            Comando.VerEmails -> if (!Cofre(this).temCorreio) responder("O Gmail ainda não está ligado. Abra o app e toque em Ligar o Gmail.", fechar = false)
+                else emFundo("Olhando seus e-mails…", ::textoEmails) { responder(it, fechar = false) }
+            Comando.PedidoDeEnvio -> responder("Eu nunca envio mensagens nem e-mails. Só aviso quem escreveu.", fechar = false)
             is Comando.Desconhecido -> responder("Não entendi. ${Textos.ajuda(leNotificacoes(this))} Para perguntar qualquer coisa, ligue a inteligência na tela inicial do app.", fechar = false)
         }
+    }
+
+    private fun resumir() {
+        emFundo("Preparando o resumo…", { textoResumo(it, emails = if (Cofre(it).temCorreio) textoEmails(it) else null) }) { responder(it, fechar = false) }
+    }
+
+    /** Trabalho demorado fora da tela, para ela nunca congelar. O resultado é descartado se a pessoa já pediu outra coisa. */
+    private fun <T> emFundo(espera: String, trabalho: (Context) -> T, pronto: (T) -> Unit) {
+        val meu = pedidoAtual
+        status.textSize = 34f
+        status.text = espera
+        recuarOnda(false)
+        onda.falar()
+        val ctx = applicationContext
+        Thread {
+            val r = runCatching { trabalho(ctx) }
+            runOnUiThread {
+                if (meu != pedidoAtual || isDestroyed) return@runOnUiThread
+                r.fold(pronto) { responder("Algo deu errado. Tente de novo.", fechar = false) }
+            }
+        }.start()
     }
 
     /** Manda para o Claude o que as frases prontas não resolvem. */
@@ -359,11 +428,11 @@ class VozActivity : Activity() {
         val digitos = nome.filter { it.isDigit() }
         if (digitos.length >= 3 && nome.none { it.isLetter() }) {
             escolher("Ligar para este número?", listOf(Contato("", digitos)))
-        } else when (val r = Contatos.procurar(nome, contatos())) {
+        } else emFundo("Procurando $nome…", { Contatos.procurar(nome, contatos()) }) { r -> when (r) {
             is Contatos.Resultado.Unico -> if (confirmar) escolher("É este contato?", listOf(r.contato)) else chamar(r.contato)
             is Contatos.Resultado.Varios -> escolher(if (r.opcoes.size == 1) "É este contato?" else "Qual deles?", r.opcoes)
             Contatos.Resultado.Nenhum -> responder("Não encontrei $nome nos seus contatos.", fechar = false)
-        }
+        } }
     }
 
     private fun escolher(pergunta: String, lista: List<Contato>) {
@@ -382,11 +451,22 @@ class VozActivity : Activity() {
         // O Android não deixa apps comuns discarem direto para emergência (190, 192): abre o discador.
         val acao = if (c.numero.count(Char::isDigit) <= 3) Intent.ACTION_DIAL else Intent.ACTION_CALL
         try {
-            startActivity(Intent(acao, Uri.fromParts("tel", c.numero, null)))
-            finish()
+            startActivity(Intent(acao, Uri.fromParts("tel", c.numero, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            // Só fecha quando a ligação assume a tela (onStop). Se nada acontecer, oferece o discador.
+            telefonando = true
+            conferirLigacao = Runnable { if (telefonando && naFrente) discar(c) }.also { ui.postDelayed(it, 5000) }
         } catch (e: RuntimeException) {
-            responder("Não consegui fazer a ligação.", fechar = false)
+            discar(c)
         }
+    }
+
+    private fun discar(c: Contato) {
+        telefonando = false
+        opcoes.removeAllViews()
+        opcoes.addView(opcao("Abrir no telefone", c.numero) {
+            runCatching { startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", c.numero, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }, largura().apply { topMargin = dp(8) })
+        responder("O celular não começou a ligação. Toque para abrir no telefone.", fechar = false)
     }
 
     private fun contatos(): List<Contato> {
@@ -403,12 +483,22 @@ class VozActivity : Activity() {
         return lista
     }
 
-    override fun onStop() { super.onStop(); parar(); if (!isChangingConfigurations) voz.calar() }
+    override fun onResume() {
+        super.onResume()
+        naFrente = true
+        // Voltou da escolha do chip sem ligar: confere de novo.
+        if (telefonando) conferirLigacao?.let { ui.removeCallbacks(it); ui.postDelayed(it, 3000) }
+    }
+
+    override fun onPause() { super.onPause(); naFrente = false }
+
+    override fun onStop() { super.onStop(); parar(); if (!isChangingConfigurations) voz.calar(); if (telefonando) finish() }
 
     override fun onDestroy() { ui.removeCallbacksAndMessages(null); parar(); voz.fechar(); super.onDestroy() }
 
     companion object {
         private const val RESUMO = "br.assistente.voz.RESUMO"
+        private const val SEM_AGENDA = "Preciso da permissão da agenda. Abra o app e toque em Ligar a agenda."
         private const val OUVIR = "br.assistente.voz.OUVIR"
         private fun base(ctx: Context, acao: String) =
             Intent(ctx, VozActivity::class.java).setAction(acao).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

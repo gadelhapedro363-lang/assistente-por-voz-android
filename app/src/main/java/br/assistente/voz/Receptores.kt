@@ -19,7 +19,12 @@ class LembreteReceiver : BroadcastReceiver() {
 class ResumoReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         Agenda.resumo(ctx)
-        Avisos.mostrar(ctx, Avisos.RESUMO, 1, "Bom dia! Seu resumo", textoResumo(ctx), VozActivity.intentResumo(ctx))
+        fun mostrar(emails: String?) = Avisos.mostrar(ctx, Avisos.RESUMO, 1, "Bom dia! Seu resumo", textoResumo(ctx, emails = emails), VozActivity.intentResumo(ctx))
+        mostrar(null)
+        if (!Cofre(ctx).temCorreio) return
+        // O resumo já saiu; os e-mails entram nele em seguida, sem tocar de novo.
+        val espera = goAsync()
+        Thread { try { mostrar(textoEmails(ctx)) } finally { espera?.finish() } }.start()
     }
 }
 
@@ -42,7 +47,7 @@ object Avisos {
             .setContentTitle(titulo).setContentText(texto)
             .setStyle(Notification.BigTextStyle().bigText(texto))
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setAutoCancel(true)
+            .setAutoCancel(true).setOnlyAlertOnce(true)
             .setContentIntent(PendingIntent.getActivity(ctx, 1, Intent(ctx, MainActivity::class.java), flags))
         if (ouvir != null) {
             val pi = PendingIntent.getActivity(ctx, 2, ouvir, flags)

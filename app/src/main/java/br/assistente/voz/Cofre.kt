@@ -11,25 +11,34 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Guarda a chave da inteligência cifrada pelo cofre de segurança do celular, e o gasto estimado do mês. */
+/** Guarda a chave da inteligência e o acesso ao Gmail, cifrados pelo cofre de segurança do celular, e o gasto estimado do mês. */
 class Cofre(ctx: Context) {
     private val prefs = ctx.applicationContext.getSharedPreferences("inteligencia", Context.MODE_PRIVATE)
 
     val temChave get() = prefs.contains("chave")
 
-    fun guardar(chave: String) {
+    fun guardar(chave: String) = cifrar("chave", chave)
+    fun ler(): String? = decifrar("chave")
+    fun apagar() = prefs.edit().remove("chave").apply()
+
+    val temCorreio get() = prefs.contains("correio")
+
+    fun guardarCorreio(endereco: String, senha: String) = cifrar("correio", "$endereco\n$senha")
+    /** Endereço e senha de app do Gmail. */
+    fun lerCorreio(): Pair<String, String>? = decifrar("correio")?.let { it.substringBefore('\n') to it.substringAfter('\n') }
+    fun apagarCorreio() = prefs.edit().remove("correio").apply()
+
+    private fun cifrar(nome: String, valor: String) {
         val c = Cipher.getInstance(MODO).apply { init(Cipher.ENCRYPT_MODE, segredo()) }
-        val dados = c.iv + c.doFinal(chave.toByteArray())
-        prefs.edit().putString("chave", Base64.encodeToString(dados, Base64.NO_WRAP)).apply()
+        val dados = c.iv + c.doFinal(valor.toByteArray())
+        prefs.edit().putString(nome, Base64.encodeToString(dados, Base64.NO_WRAP)).apply()
     }
 
-    fun ler(): String? = runCatching {
-        val dados = Base64.decode(prefs.getString("chave", null) ?: return null, Base64.NO_WRAP)
+    private fun decifrar(nome: String): String? = runCatching {
+        val dados = Base64.decode(prefs.getString(nome, null) ?: return null, Base64.NO_WRAP)
         val c = Cipher.getInstance(MODO).apply { init(Cipher.DECRYPT_MODE, segredo(), GCMParameterSpec(128, dados, 0, 12)) }
         String(c.doFinal(dados, 12, dados.size - 12))
     }.getOrNull()
-
-    fun apagar() = prefs.edit().remove("chave").apply()
 
     fun somarGasto(dolares: Double) {
         prefs.edit().putString("mes", YearMonth.now().toString()).putFloat("gasto", (gastoDoMes() + dolares).toFloat()).apply()

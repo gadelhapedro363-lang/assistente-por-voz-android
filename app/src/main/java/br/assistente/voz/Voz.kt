@@ -18,6 +18,11 @@ class Voz(ctx: Context, private val uso: Int = AudioAttributes.USAGE_ASSISTANT) 
     private val aoTerminar = mutableMapOf<String, () -> Unit>()
     private val tts: TextToSpeech = TextToSpeech(ctx.applicationContext) { s -> ui.post { iniciou(s) } }
 
+    // Se o sintetizador não responder, segue em silêncio em vez de esperar para sempre.
+    init { ui.postDelayed({ if (estado == Estado.INICIANDO) { estado = Estado.FALHOU; soltarFila() } }, 4000) }
+
+    private fun soltarFila() = fila.toList().also { fila.clear() }.forEach { (t, f) -> falar(t, f) }
+
     private fun iniciou(s: Int) {
         estado = if (s == TextToSpeech.SUCCESS && tts.setLanguage(Locale("pt", "BR")) >= 0) Estado.PRONTO else Estado.FALHOU
         tts.setAudioAttributes(AudioAttributes.Builder().setUsage(uso).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
@@ -27,7 +32,7 @@ class Voz(ctx: Context, private val uso: Int = AudioAttributes.USAGE_ASSISTANT) 
             @Deprecated("Deprecated in Java") override fun onError(id: String?) = fim(id)
             override fun onStop(id: String?, interrupted: Boolean) { ui.post { aoTerminar.remove(id) } }
         })
-        fila.toList().also { fila.clear() }.forEach { (t, f) -> falar(t, f) }
+        soltarFila()
     }
 
     fun falar(texto: String, depois: () -> Unit = {}) {
@@ -38,6 +43,7 @@ class Voz(ctx: Context, private val uso: Int = AudioAttributes.USAGE_ASSISTANT) 
                 val id = "f${n++}"
                 aoTerminar[id] = depois
                 if (tts.speak(texto, TextToSpeech.QUEUE_ADD, null, id) != TextToSpeech.SUCCESS) fim(id)
+                else ui.postDelayed({ aoTerminar.remove(id)?.invoke() }, 8000L + texto.length * 150L)
             }
         }
     }

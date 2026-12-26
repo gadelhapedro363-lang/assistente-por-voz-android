@@ -31,7 +31,8 @@ object Contatos {
         return if (parecidos.isEmpty()) Resultado.Nenhum else Resultado.Varios(parecidos.take(6))
     }
 
-    private fun palavras(s: String) = normalizar(s).split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+    private val separador = Regex("[^a-z0-9]+")
+    private fun palavras(s: String) = normalizar(s).split(separador).filter { it.isNotEmpty() }
 
     /** Iguais, começo igual, ou uma letra de diferença (Taís/Thaís, Luiz/Luis). */
     private fun parecida(a: String, b: String): Boolean {

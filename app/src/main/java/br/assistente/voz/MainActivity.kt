@@ -38,6 +38,7 @@ class MainActivity : Activity() {
     private var nova: Versao? = null
     private var esperandoPermissao = false
     private var baixando = false
+    private companion object { const val AGENDA = 2 }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -127,6 +128,17 @@ class MainActivity : Activity() {
         }
 
         val cofre = Cofre(this)
+        titulo("Agenda e Gmail")
+        if (Calendario.liberado(this)) {
+            val hoje = rotulo("Olhando sua agenda…", 17f, R.color.nevoa)
+            caixa.addView(hoje)
+            val ctx = applicationContext
+            Thread { val t = textoAgenda(ctx, LocalDate.now(), 1, LocalDate.now()); runOnUiThread { hoje.text = t } }.start()
+        }
+        else acao("Ligar a agenda", "Para ver e marcar compromissos na agenda do celular. É grátis.", false) { requestPermissions(Calendario.PERMISSOES, AGENDA) }
+        if (cofre.temCorreio) acao("Gmail ligado", "Toque para trocar ou desligar.", false) { pedirGmail() }
+        else acao("Ligar o Gmail", "Para saber quem escreveu e o assunto. É grátis e só para leitura.", false) { pedirGmail() }
+
         titulo("Inteligência")
         if (cofre.temChave) {
             texto("Ligada. Pergunte qualquer coisa: ele pesquisa na internet, escreve textos e cria lembretes por você.")
@@ -137,7 +149,8 @@ class MainActivity : Activity() {
         }
 
         titulo("Você pode dizer")
-        val frases = listOf("Ligar para Maria", "Alarme às seis e meia", "Me lembre de tirar o bolo em 20 minutos") +
+        val frases = listOf("Ligar para Maria", "Alarme às seis e meia", "Me lembre de tirar o bolo em 20 minutos",
+            "O que tenho amanhã?", "Marque dentista amanhã às 15h", "Tenho e-mail novo?") +
             (if (completo) listOf("Quem mandou mensagem?") else emptyList()) + "Resumo" +
             (if (cofre.temChave) listOf("Pesquise a previsão do tempo e me lembre do guarda-chuva se for chover", "Escreva um anúncio para vender minha bicicleta") else emptyList())
         frases.forEach { caixa.addView(rotulo("“$it”", 18f, R.color.tinta).apply { setPadding(0, dp(7), 0, dp(7)) }) }
@@ -148,6 +161,51 @@ class MainActivity : Activity() {
             val ok = g.isRequestPinAppWidgetSupported && g.requestPinAppWidget(ComponentName(this, WidgetMicrofone::class.java), null, null)
             if (!ok) aviso("Segure um espaço vazio da tela inicial, toque em Widgets e procure Meu Assistente.")
         }
+    }
+
+    override fun onRequestPermissionsResult(code: Int, ps: Array<String>, r: IntArray) {
+        // Depois de duas recusas o Android não pergunta mais: só dá para liberar nas informações do app.
+        if (code == AGENDA && !Calendario.liberado(this) && ps.isNotEmpty() && !shouldShowRequestPermissionRationale(ps[0])) {
+            aviso("Toque em Permissões, depois em Agenda, e permita.")
+            abrir(infoDoApp())
+        }
+    }
+
+    private fun pedirGmail() {
+        val cofre = Cofre(this)
+        val email = EditText(this).apply {
+            hint = "seu e-mail do Gmail"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
+        val senha = EditText(this).apply {
+            hint = "senha de app (16 letras)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        val dentro = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(12), dp(24), 0)
+            addView(rotulo("Não use a senha da sua conta. Toque em Criar senha, dê o nome Assistente e copie as 16 letras que o Google mostrar. Ela fica cifrada só neste celular, e você pode cancelar no Google quando quiser.", 16f, R.color.nevoa))
+            addView(email, largura().apply { topMargin = dp(12) })
+            addView(senha, largura().apply { topMargin = dp(4) })
+        }
+        AlertDialog.Builder(this).setTitle("Ligar o Gmail").setView(ScrollView(this).apply { addView(dentro) })
+            .setPositiveButton("Ligar") { _, _ -> conferirGmail(email.text.toString().trim(), senha.text.toString()) }
+            .setNegativeButton("Criar senha") { _, _ -> abrir(Intent(Intent.ACTION_VIEW, Uri.parse("https://myaccount.google.com/apppasswords"))) }
+            .apply { if (cofre.temCorreio) setNeutralButton("Desligar") { _, _ -> cofre.apagarCorreio(); montar() } }
+            .show()
+    }
+
+    private fun conferirGmail(email: String, digitada: String) {
+        if (!Correio.enderecoValido(email)) return aviso("Confira o endereço de e-mail.")
+        val senha = Correio.limparSenha(digitada) ?: return aviso("A senha de app tem 16 letras. Não é a senha da sua conta.")
+        aviso("Conferindo com o Gmail…")
+        Thread {
+            val problema = runCatching { Correio.ler(email, senha) }.fold(
+                { runCatching { Cofre(this).guardarCorreio(email, senha) }.fold({ null }, { "O celular não deixou guardar a senha." }) },
+                { if (it is Correio.Falha) it.aviso else "Não consegui ler o Gmail." })
+            runOnUiThread { if (!isDestroyed) { aviso(problema ?: "Gmail ligado."); montar() } }
+        }.start()
     }
 
     private fun pedirChave() {
