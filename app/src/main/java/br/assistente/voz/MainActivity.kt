@@ -16,10 +16,13 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -39,7 +42,18 @@ class MainActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         tela = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        setContentView(ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(tela) })
+        val rolagem = ScrollView(this).apply { isVerticalScrollBarEnabled = false; setBackgroundColor(getColor(R.color.fundo)); addView(tela) }
+        val falar = Vidro(this, rolagem, 38, 0xC7FF9A6B.toInt()).apply {
+            addView(icone(R.drawable.ic_mic, R.color.petroleo), FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
+            contentDescription = "Falar"
+            setOnClickListener { startActivity(VozActivity.intentOuvir(this@MainActivity)) }
+        }
+        rolagem.setOnScrollChangeListener { _, _, _, _, _ -> falar.invalidate() }
+        tela.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> falar.invalidate() }
+        setContentView(FrameLayout(this).apply {
+            addView(rolagem)
+            addView(falar, FrameLayout.LayoutParams(dp(76), dp(76), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(20), dp(24)) })
+        })
         Thread {
             val v = Atualizador.procurar(this) ?: return@Thread
             runOnUiThread { if (!isDestroyed) { nova = v; montar(); perguntar(v) } }
@@ -88,7 +102,7 @@ class MainActivity : Activity() {
         val lembretes = dados.lembretes().sortedBy { it.quando }
         val completo = leNotificacoes(this)
         tela.addView(painel(lembretes.firstOrNull()))
-        caixa = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(4), dp(24), dp(40)) }
+        caixa = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(4), dp(24), dp(124)) /* espaço para o botão flutuante */ }
         tela.addView(caixa)
 
         nova?.let { v ->
@@ -97,7 +111,7 @@ class MainActivity : Activity() {
         }
         preparacao(completo)
         titulo("Lembretes")
-        if (lembretes.isEmpty()) texto("Nada marcado. Toque em Falar e diga: “me lembre de pagar a luz amanhã às 9”.")
+        if (lembretes.isEmpty()) texto("Nada marcado. Toque no microfone e diga: “me lembre de pagar a luz amanhã às 9”.")
         lembretes.forEach { l -> caixa.addView(linhaLembrete(l, dados)); divisoria() }
 
         if (completo) {
@@ -112,9 +126,20 @@ class MainActivity : Activity() {
             texto("O app só vê o nome. Ele não lê o conteúdo e nunca envia mensagens.")
         }
 
+        val cofre = Cofre(this)
+        titulo("Inteligência")
+        if (cofre.temChave) {
+            texto("Ligada. Pergunte qualquer coisa: ele pesquisa na internet, escreve textos e cria lembretes por você.")
+            texto("Gasto estimado neste mês: US$ %.2f".format(java.util.Locale("pt", "BR"), cofre.gastoDoMes()))
+            acao("Trocar ou remover a chave", "", false) { pedirChave() }
+        } else {
+            acao("Ligar a inteligência", "Conversa livre e pesquisa na internet com o Claude. É pago por uso, na sua conta da Anthropic.", false) { pedirChave() }
+        }
+
         titulo("Você pode dizer")
         val frases = listOf("Ligar para Maria", "Alarme às seis e meia", "Me lembre de tirar o bolo em 20 minutos") +
-            (if (completo) listOf("Quem mandou mensagem?") else emptyList()) + "Resumo"
+            (if (completo) listOf("Quem mandou mensagem?") else emptyList()) + "Resumo" +
+            (if (cofre.temChave) listOf("Pesquise a previsão do tempo e me lembre do guarda-chuva se for chover", "Escreva um anúncio para vender minha bicicleta") else emptyList())
         frases.forEach { caixa.addView(rotulo("“$it”", 18f, R.color.tinta).apply { setPadding(0, dp(7), 0, dp(7)) }) }
 
         titulo("Tela inicial")
@@ -125,37 +150,64 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun pedirChave() {
+        val cofre = Cofre(this)
+        val campo = EditText(this).apply {
+            hint = "sk-ant-…"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        val dentro = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(12), dp(24), 0)
+            addView(rotulo("Cole a chave criada em platform.claude.com. O que você perguntar vai para a Anthropic; a chave fica cifrada só neste celular.", 16f, R.color.nevoa))
+            addView(campo, largura().apply { topMargin = dp(12) })
+        }
+        AlertDialog.Builder(this).setTitle("Chave da inteligência").setView(dentro)
+            .setPositiveButton("Salvar") { _, _ -> conferirChave(campo.text.toString().trim()) }
+            .setNegativeButton("Criar chave") { _, _ -> abrir(Intent(Intent.ACTION_VIEW, Uri.parse("https://platform.claude.com/settings/keys"))) }
+            .apply { if (cofre.temChave) setNeutralButton("Remover") { _, _ -> cofre.apagar(); montar() } }
+            .show()
+    }
+
+    private fun conferirChave(chave: String) {
+        if (!chave.matches(Regex("[\\x21-\\x7e]{20,300}"))) return aviso("Isso não parece uma chave. Copie o texto inteiro, que começa com sk-ant-.")
+        aviso("Conferindo a chave…")
+        Thread {
+            val problema = Inteligencia.conferir(chave) ?: runCatching { Cofre(this).guardar(chave) }.fold({ null }, { "O celular não deixou guardar a chave." })
+            runOnUiThread { if (!isDestroyed) { aviso(problema ?: "Inteligência ligada."); montar() } }
+        }.start()
+    }
+
     private fun painel(proximo: Lembrete?): View {
         val saudacao = when (LocalTime.now().hour) { in 5..11 -> "Bom dia"; in 12..17 -> "Boa tarde"; else -> "Boa noite" }
         val manchete = if (proximo == null) "Nada marcado por enquanto"
             else "${proximo.texto}, ${Textos.quando(proximo.quando, LocalDate.now())}"
-        val falar = LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-            background = toque(forma(R.color.papaia, 32))
-            addView(icone(R.drawable.ic_mic, R.color.petroleo), LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(10) })
-            addView(rotulo("Falar", 21f, R.color.petroleo, forte = true))
-            contentDescription = "Falar"
-            setOnClickListener { startActivity(VozActivity.intentOuvir(this@MainActivity)) }
+        val fundo = FrameLayout(this).apply {
+            addView(Luzes(context))
+            addView(Onda(context), FrameLayout.LayoutParams(MATCH_PARENT, dp(120), Gravity.BOTTOM).apply { setMargins(dp(24), 0, dp(24), dp(36)) })
         }
-        val resumo = rotulo("Ouvir resumo", 18f, R.color.branco, forte = true).apply {
-            gravity = Gravity.CENTER
-            background = toque(forma(R.color.petroleo_claro, 32))
+        val resumo = Vidro(this, fundo, 28, 0x2EFFFFFF).apply {
+            addView(rotulo("Ouvir resumo", 18f, R.color.branco, forte = true).apply { setPadding(dp(26), 0, dp(26), 0) },
+                FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
             setOnClickListener { startActivity(VozActivity.intentResumo(this@MainActivity)) }
         }
-        return LinearLayout(this).apply {
+        val frente = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(getColor(R.color.petroleo))
-            setPadding(dp(24), dp(28), dp(24), dp(28))
+            setPadding(dp(24), dp(28), dp(24), dp(68))
             addView(rotulo(saudacao, 18f, R.color.claro))
             addView(rotulo(manchete, 38f, R.color.branco, forte = true).apply {
                 maxLines = 4; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 0.96f)
             }, largura().apply { topMargin = dp(8) })
-            addView(Onda(this@MainActivity), LinearLayout.LayoutParams(MATCH_PARENT, dp(88)).apply { topMargin = dp(28); bottomMargin = dp(28) })
-            addView(LinearLayout(this@MainActivity).apply {
-                addView(falar, LinearLayout.LayoutParams(0, dp(64), 1.15f))
-                addView(resumo, LinearLayout.LayoutParams(0, dp(64), 1f).apply { marginStart = dp(12) })
-            })
+            addView(resumo, LinearLayout.LayoutParams(WRAP_CONTENT, dp(56)).apply { topMargin = dp(68); gravity = Gravity.END })
         }
+        // O fundo acompanha a altura do texto.
+        return object : FrameLayout(this) {
+            override fun onMeasure(w: Int, h: Int) {
+                super.onMeasure(w, h)
+                fundo.measure(View.MeasureSpec.makeMeasureSpec(measuredWidth, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(measuredHeight, View.MeasureSpec.EXACTLY))
+            }
+        }.apply { addView(fundo, FrameLayout.LayoutParams(MATCH_PARENT, 0)); addView(frente) }
     }
 
     /** Só mostra o que ainda falta; quando tudo está pronto, a seção some. */

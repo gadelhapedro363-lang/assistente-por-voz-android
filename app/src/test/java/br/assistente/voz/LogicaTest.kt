@@ -65,6 +65,17 @@ class LogicaTest {
         assertTrue(i("") is Comando.Desconhecido)
     }
 
+    @Test fun comInteligenciaPerguntasLivresNaoViramComando() {
+        fun ia(s: String) = Interprete.interpretar(s, agora, ia = true)
+        for (f in listOf("quem escreveu Dom Casmurro", "faz um resumo do livro O Cortiço", "como chama o presidente da França",
+            "escreva uma mensagem de feliz aniversário para minha mãe", "o que foi o acordo de Paris", "qual a mensagem principal do filme Cidade de Deus"))
+            assertTrue(f, ia(f) is Comando.Desconhecido)
+        assertEquals(Comando.QuemMandou, ia("quem me mandou mensagem hoje"))
+        assertEquals(Comando.Resumo, ia("resumo do dia"))
+        assertEquals(Comando.Ligar("Maria"), ia("ligar para Maria"))
+        assertEquals(Comando.PedidoDeEnvio, ia("mande uma mensagem para o João no WhatsApp"))
+    }
+
     @Test fun nuncaEnvia() {
         assertEquals(Comando.PedidoDeEnvio, i("mande uma mensagem para o João"))
         assertEquals(Comando.PedidoDeEnvio, i("responde a Maria no WhatsApp"))

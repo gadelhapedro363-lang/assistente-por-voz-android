@@ -46,11 +46,11 @@ class AndroidTest {
         assertTrue(fontes.size > 10)
         for (f in fontes) for (proibido in listOf("RemoteInput", "SmsManager", "AccessibilityService", "ACTION_SEND", "wa.me", "smsto", "EXTRA_TEXT", "EXTRA_BIG_TEXT", "notification.actions"))
             assertFalse("${f.name} usa $proibido", proibido in f.readText())
-        // A internet só aparece no atualizador, e lá só para baixar.
+        // A internet só aparece no atualizador (só baixa) e na inteligência (só fala com a Anthropic).
         for (f in fontes.filter { it.extension == "kt" }) {
-            if (f.name != "Atualizador.kt") for (rede in listOf("java.net", "HttpURLConnection", "Socket", "WebView", "DownloadManager"))
+            if (f.name !in setOf("Atualizador.kt", "Inteligencia.kt")) for (rede in listOf("java.net", "HttpURLConnection", "Socket", "WebView", "DownloadManager"))
                 assertFalse("${f.name} usa $rede", rede in f.readText())
-            for (envio in listOf("doOutput", "outputStream", "requestMethod")) assertFalse("${f.name} usa $envio", envio in f.readText())
+            if (f.name != "Inteligencia.kt") for (envio in listOf("doOutput", "outputStream", "requestMethod")) assertFalse("${f.name} usa $envio", envio in f.readText())
         }
     }
 
@@ -119,6 +119,57 @@ class AndroidTest {
         val a = digitar("mande mensagem para o João")
         assertTrue(textos(a.window.decorView).any { "nunca envio" in it })
         assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun inteligenciaSoFalaComAAnthropicENaoTemComoEnviarMensagem() {
+        val fonte = File("src/main/java/br/assistente/voz/Inteligencia.kt").readText()
+        assertEquals(listOf("https://api.anthropic.com"), Regex("https://[a-z][^\"/]*").findAll(fonte).map { it.value }.distinct().toList())
+        val (pedidos, _) = conversar(resposta("end_turn", """{"type":"text","text":"Oi"}"""))
+        val nomes = pedidos[0].getJSONArray("tools").let { t -> (0 until t.length()).map { t.getJSONObject(it).getString("name") } }
+        assertEquals(listOf("web_search", "web_fetch", "criar_lembrete", "listar_lembretes", "apagar_lembrete", "criar_alarme", "ligar"), nomes)
+    }
+
+    private fun resposta(parada: String, vararg blocos: String) = """{"stop_reason":"$parada","content":[${blocos.joinToString(",")}],"usage":{"input_tokens":1000,"output_tokens":100}}"""
+
+    private fun conversar(vararg respostas: String, acoes: Acoes = object : Acoes { override fun executar(nome: String, dados: org.json.JSONObject) = "feito" }): Pair<List<org.json.JSONObject>, String> {
+        val pedidos = mutableListOf<org.json.JSONObject>()
+        Inteligencia.rede = { _, _, corpo -> pedidos += org.json.JSONObject(corpo!!); 200 to respostas[pedidos.size - 1] }
+        return pedidos to Inteligencia("k", acoes, false) {}.perguntar("oi", java.time.ZonedDateTime.now())
+    }
+
+    @Test fun inteligenciaUsaAcoesEContinuaPesquisaPausada() {
+        val busca = """{"type":"server_tool_use","id":"s1","name":"web_search","input":{"query":"tempo"}}"""
+        val uso = """{"type":"tool_use","id":"t1","name":"listar_lembretes","input":{}}"""
+        val quebrada = object : Acoes { override fun executar(nome: String, dados: org.json.JSONObject): String = throw IllegalStateException("falhou") }
+        val (p, final) = conversar(resposta("pause_turn", busca), resposta("tool_use", uso),
+            resposta("end_turn", """{"type":"text","text":"Vou ver."}""", busca, """{"type":"text","text":"Vai **chover**, "}""", """{"type":"text","text":"diz o [Inmet](https://x.br)."}"""), acoes = quebrada)
+        assertEquals("Vai chover, diz o Inmet.", final)
+        val ultimo = p[2].getJSONArray("messages")
+        assertEquals(listOf("user", "assistant", "assistant", "user"), (0 until ultimo.length()).map { ultimo.getJSONObject(it).getString("role") })
+        val r = ultimo.getJSONObject(3).getJSONArray("content").getJSONObject(0)
+        assertEquals("t1", r.getString("tool_use_id")); assertTrue(r.getBoolean("is_error"))
+    }
+
+    @Test fun falhaNaoEstragaAConversa() {
+        val ia = Inteligencia("k", object : Acoes { override fun executar(nome: String, dados: org.json.JSONObject) = "" }, false) {}
+        Inteligencia.rede = { _, _, _ -> 401 to "{}" }
+        val e = assertThrows(Inteligencia.Falha::class.java) { ia.perguntar("a", java.time.ZonedDateTime.now()) }
+        assertTrue("chave" in e.aviso)
+        var n = 0
+        Inteligencia.rede = { _, _, c -> n = org.json.JSONObject(c!!).getJSONArray("messages").length(); 200 to resposta("end_turn", """{"type":"text","text":"ok"}""") }
+        ia.perguntar("b", java.time.ZonedDateTime.now())
+        assertEquals(1, n)
+        assertEquals(0.006, Inteligencia.custo(org.json.JSONObject("""{"input_tokens":1000,"output_tokens":100}""")), 1e-9)
+    }
+
+    @Test fun telaExecutaAcoesDaInteligencia() {
+        val a = digitar()
+        val quando = LocalDateTime.now().plusDays(2).withSecond(0).withNano(0)
+        val acoes = VozActivity::class.java.getDeclaredField("acoes").run { isAccessible = true; get(a) as Acoes }
+        acoes.executar("criar_lembrete", org.json.JSONObject().put("texto", "Levar guarda-chuva").put("quando", quando.toString().take(16)))
+        assertEquals(quando, Dados(app).lembretes().single().quando)
+        assertThrows(IllegalArgumentException::class.java) { acoes.executar("criar_lembrete", org.json.JSONObject().put("texto", "x").put("quando", "2020-01-01T09:00")) }
+        assertThrows(IllegalArgumentException::class.java) { acoes.executar("enviar_whatsapp", org.json.JSONObject()) }
     }
 
     private fun publicacao(tag: String, origem: String = "https://github.com/gadelhapedro363-lang/assistente-por-voz-android/releases/download") =

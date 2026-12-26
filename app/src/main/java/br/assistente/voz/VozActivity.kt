@@ -4,10 +4,13 @@ import android.Manifest.permission.CALL_PHONE
 import android.Manifest.permission.READ_CONTACTS
 import android.Manifest.permission.RECORD_AUDIO
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -17,9 +20,10 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.content.res.ColorStateList
-import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.inputmethod.EditorInfo
@@ -29,9 +33,16 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONObject
 import java.time.LocalDateTime
+import java.time.ZonedDateTime
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.function.Consumer
 
-/** Janela que ouve, entende e executa. Também aceita o comando digitado. */
+/** Tela que ouve, entende e executa. Também aceita o comando digitado. */
 class VozActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var ouvido: TextView
@@ -42,6 +53,8 @@ class VozActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
     private var reconhecedor: SpeechRecognizer? = null
     private var pendente: String? = null
+    private var inteligencia: Inteligencia? = null
+    private var pedidoAtual = 0
     private var depoisDaPermissao: (() -> Unit)? = null
 
     override fun onCreate(b: Bundle?) {
@@ -57,20 +70,22 @@ class VozActivity : Activity() {
         ui.removeCallbacksAndMessages(null)
         voz.calar()
         pendente = null
+        pedidoAtual++
+        inteligencia = null // conversa nova a cada abertura
         if (i.action == RESUMO) responder(textoResumo(this), fechar = false) else ouvir()
     }
 
     private fun montarTela() {
-        status = rotulo("", 28f, R.color.branco, forte = true).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
-        ouvido = rotulo("", 17f, R.color.claro)
+        status = rotulo("", 34f, R.color.branco, forte = true).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        ouvido = rotulo("", 20f, R.color.claro)
         opcoes = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        onda = Onda(this)
+        onda = Onda(this, grande = true)
         campo = EditText(this).apply {
             hint = "Ou escreva o pedido"
             typeface = resources.getFont(R.font.gabarito_regular)
             textSize = 17f
             setTextColor(getColor(R.color.branco)); setHintTextColor(getColor(R.color.claro))
-            background = forma(R.color.petroleo_claro, 26)
+            background = vidro(28)
             setPadding(dp(20), 0, dp(20), 0)
             setSingleLine()
             imeOptions = EditorInfo.IME_ACTION_GO
@@ -83,42 +98,73 @@ class VozActivity : Activity() {
         val falar = ImageButton(this).apply {
             setImageResource(R.drawable.ic_mic)
             imageTintList = ColorStateList.valueOf(getColor(R.color.petroleo))
-            background = toque(forma(R.color.papaia, 28))
+            background = toque(vidro(36, 0xD9FF9A6B.toInt()))
             contentDescription = "Falar"
             setOnClickListener { voz.calar(); ouvir() }
         }
-        val rodape = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(campo, LinearLayout.LayoutParams(0, dp(52), 1f))
-            addView(falar, LinearLayout.LayoutParams(dp(56), dp(56)).apply { marginStart = dp(12) })
+        val fechar = rotulo("Fechar", 17f, R.color.branco, forte = true).apply {
+            gravity = Gravity.CENTER
+            background = toque(vidro(24))
+            setPadding(dp(20), 0, dp(20), 0)
+            setOnClickListener { finish() }
         }
-        val folha = LinearLayout(this).apply {
+        val textos = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                setColor(getColor(R.color.petroleo))
-                val r = dp(32).toFloat()
-                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-            }
-            isClickable = true
             isFocusableInTouchMode = true // o campo de texto só ganha foco quando tocado
-            setPadding(dp(24), dp(32), dp(24), dp(20))
+            setPadding(dp(24), dp(20), dp(24), dp(24))
             addView(status)
             addView(ouvido, largura().apply { topMargin = dp(8) })
-            addView(opcoes, largura().apply { topMargin = dp(12) })
-            addView(onda, LinearLayout.LayoutParams(MATCH_PARENT, dp(72)).apply { topMargin = dp(20); bottomMargin = dp(24) })
+            addView(opcoes, largura().apply { topMargin = dp(16) })
+        }
+        val rodape = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(20))
+            addView(campo, LinearLayout.LayoutParams(0, dp(56), 1f).apply { marginEnd = dp(12) })
+            addView(falar, LinearLayout.LayoutParams(dp(72), dp(72)))
+        }
+        val frente = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(fechar, LinearLayout.LayoutParams(WRAP_CONTENT, dp(48)).apply { gravity = Gravity.END; topMargin = dp(12); marginEnd = dp(20) })
+            addView(ScrollView(context).apply { isVerticalScrollBarEnabled = false; addView(textos) }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(rodape)
         }
-        // Ocupa só a parte de baixo; tocar fora fecha.
-        val rolagem = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(folha) }
-        setContentView(FrameLayout(this).apply {
-            setOnClickListener { finish() }
-            addView(rolagem, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        val raiz = FrameLayout(this).apply {
+            addView(onda, FrameLayout.LayoutParams(MATCH_PARENT, dp(260), Gravity.CENTER))
+            addView(frente)
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            // Só a frente desvia das barras e do teclado: a onda continua no centro exato da tela.
+            frente.setOnApplyWindowInsetsListener { v, i ->
+                val m = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                v.setPadding(m.left, m.top, m.right, m.bottom)
+                i
+            }
+        }
+        setContentView(raiz)
+        desfocarFundo(raiz)
+    }
+
+    /** Desfoca o que está atrás da janela. Se o celular não permitir (economia de bateria, por exemplo), escurece mais. */
+    private fun desfocarFundo(raiz: View) {
+        fun cor(desfoca: Boolean) = raiz.setBackgroundColor(if (desfoca) 0x99082C34.toInt() else 0xF2082C34.toInt())
+        cor(false)
+        if (Build.VERSION.SDK_INT < 31) return
+        window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+        window.attributes = window.attributes.apply { blurBehindRadius = dp(28) }
+        val ouvinte = Consumer<Boolean> { cor(it) }
+        raiz.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = windowManager.addCrossWindowBlurEnabledListener(ouvinte)
+            override fun onViewDetachedFromWindow(v: View) = windowManager.removeCrossWindowBlurEnabledListener(ouvinte)
         })
     }
 
+    /** Com texto longo ou opções na frente, a onda recua para não atrapalhar a leitura. */
+    private fun recuarOnda(recuar: Boolean) { onda.animate().alpha(if (recuar) 0.25f else 1f).setDuration(250).start() }
+
     private fun opcao(titulo: String, detalhe: String, acao: () -> Unit) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = toque(forma(R.color.petroleo_claro, 18))
+        background = toque(vidro(22))
         setPadding(dp(20), dp(14), dp(20), dp(14))
         addView(rotulo(titulo, 19f, R.color.branco, forte = true))
         if (detalhe.isNotBlank()) addView(rotulo(detalhe, 15f, R.color.claro))
@@ -146,7 +192,8 @@ class VozActivity : Activity() {
             return@comPermissao
         }
         parar()
-        status.textSize = 28f
+        status.textSize = 34f
+        recuarOnda(false)
         status.text = if (pendente == null) "Pode falar…" else "Que horas?"
         reconhecedor = SpeechRecognizer.createSpeechRecognizer(this).apply {
             setRecognitionListener(Escuta())
@@ -185,14 +232,17 @@ class VozActivity : Activity() {
     private fun entender(textos: List<String>) {
         if (textos.isEmpty()) { status.text = "Não ouvi nada. Toque em Falar."; return }
         opcoes.removeAllViews()
+        pedidoAtual++
+        val ia = Cofre(this).temChave
         val agora = LocalDateTime.now()
         val pedido = pendente
         pendente = null
         val frases = if (pedido == null) textos else textos.flatMap { listOf("$pedido $it", "$pedido às $it") }
-        val lidas = frases.map { it to Interprete.interpretar(it, agora) }
+        val lidas = frases.map { it to Interprete.interpretar(it, agora, ia) }
         val (frase, comando) = lidas.firstOrNull { it.second !is Comando.Desconhecido && it.second !is Comando.FaltaHora }
             ?: lidas.firstOrNull { it.second is Comando.FaltaHora } ?: lidas.first()
         ouvido.text = "“$frase”"
+        if (ia && (comando is Comando.Desconhecido || comando is Comando.FaltaHora)) return pensar(textos.first())
         executar(comando, agora, jaPerguntou = pedido != null)
     }
 
@@ -217,36 +267,100 @@ class VozActivity : Activity() {
             Comando.QuemMandou -> responder(if (!leNotificacoes(this)) "A versão leve não vê quem mandou mensagem." else Textos.mensagens(Dados(this).mensagensDesde(Textos.inicioDoResumo(agora))), fechar = false)
             Comando.Resumo -> responder(textoResumo(this, agora), fechar = false)
             Comando.PedidoDeEnvio -> responder("Eu nunca envio mensagens. Só aviso quem escreveu.", fechar = false)
-            is Comando.Desconhecido -> responder("Não entendi. ${Textos.ajuda(leNotificacoes(this))}", fechar = false)
+            is Comando.Desconhecido -> responder("Não entendi. ${Textos.ajuda(leNotificacoes(this))} Para perguntar qualquer coisa, ligue a inteligência na tela inicial do app.", fechar = false)
         }
     }
 
-    private fun responder(texto: String, fechar: Boolean = true) {
-        status.text = texto
-        status.textSize = if (texto.length > 60) 20f else 28f
+    /** Manda para o Claude o que as frases prontas não resolvem. */
+    private fun pensar(texto: String) {
+        val chave = Cofre(this).ler() ?: return responder("Não consegui abrir a chave da inteligência. Coloque de novo na tela inicial do app.", fechar = false)
+        val meu = ++pedidoAtual
+        val ia = inteligencia ?: Inteligencia(chave, acoes, leNotificacoes(this)) { Cofre(this).somarGasto(it) }.also { inteligencia = it }
+        status.textSize = 34f
+        status.text = "Pensando…"
+        recuarOnda(false)
         onda.falar()
-        voz.falar(texto) { onda.descansar(); if (fechar) ui.postDelayed({ finish() }, 2500) }
+        Thread {
+            val r = runCatching { synchronized(ia) { ia.perguntar(texto, ZonedDateTime.now()) } }
+            runOnUiThread {
+                if (meu != pedidoAtual || isDestroyed) return@runOnUiThread
+                val resposta = r.getOrNull() ?: return@runOnUiThread responder((r.exceptionOrNull() as? Inteligencia.Falha)?.aviso ?: "Algo deu errado. Tente de novo.", fechar = false)
+                opcoes.addView(opcao("Copiar resposta", "") {
+                    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Resposta", resposta))
+                    Toast.makeText(this, "Copiado", Toast.LENGTH_SHORT).show()
+                }, largura().apply { topMargin = dp(8) })
+                // Se ele perguntou algo, já volta a ouvir.
+                responder(resposta, fechar = false) { if (meu == pedidoAtual && resposta.endsWith("?") && hasWindowFocus()) ouvir() }
+            }
+        }.start()
+    }
+
+    /** Ações pedidas pelo Claude. Ligar sempre passa pelo toque da pessoa. */
+    private val acoes = object : Acoes {
+        override fun executar(nome: String, dados: JSONObject): String {
+            val meu = pedidoAtual
+            val tarefa = FutureTask { if (isDestroyed || meu != pedidoAtual) "A pessoa saiu; nada foi feito." else fazer(nome, dados) }
+            runOnUiThread(tarefa)
+            return try { tarefa.get(20, TimeUnit.SECONDS) } catch (e: ExecutionException) { throw e.cause as? Exception ?: e }
+        }
+    }
+
+    private fun fazer(nome: String, d: JSONObject): String {
+        val agora = LocalDateTime.now()
+        return when (nome) {
+            "criar_lembrete" -> {
+                val q = LocalDateTime.parse(d.getString("quando").take(19))
+                require(q > agora) { "esse horário já passou; agora são $agora" }
+                val l = Dados(this).novoLembrete(d.getString("texto").trim().ifEmpty { "Lembrete" }, q)
+                Agenda.lembrete(this, l)
+                "Lembrete ${l.id} criado para $q."
+            }
+            "listar_lembretes" -> Dados(this).lembretes().sortedBy { it.quando }.joinToString("\n") { "${it.id}: ${it.texto}, ${it.quando}" }.ifEmpty { "Nenhum lembrete." }
+            "apagar_lembrete" -> {
+                val l = requireNotNull(Dados(this).removerLembrete(d.getInt("numero"))) { "não existe lembrete com esse número" }
+                Agenda.cancelar(this, l.id)
+                "Apagado: ${l.texto}."
+            }
+            "criar_alarme" -> {
+                val c = Comando.Alarme(d.getInt("hora"), d.getInt("minuto"))
+                require(c.hora in 0..23 && c.minuto in 0..59) { "horário inválido" }
+                check(pedirAlarme(c)) { "o app de relógio não respondeu" }
+                "Alarme pedido ao relógio para %02d:%02d.".format(c.hora, c.minuto)
+            }
+            "ligar" -> { ligar(d.getString("nome"), confirmar = true); "Mostrei na tela o resultado da busca nos contatos. A pessoa precisa tocar para ligar." }
+            "quem_mandou_mensagem" -> Textos.mensagens(Dados(this).mensagensDesde(Textos.inicioDoResumo(agora)))
+            else -> throw IllegalArgumentException("ação desconhecida")
+        }
+    }
+
+    private fun responder(texto: String, fechar: Boolean = true, depois: () -> Unit = {}) {
+        status.text = texto
+        status.textSize = if (texto.length > 60) 22f else 34f
+        recuarOnda(texto.length > 160)
+        onda.falar()
+        voz.falar(texto.take(3900)) { onda.descansar(); if (fechar) ui.postDelayed({ finish() }, 2500); depois() }
     }
 
     private fun alarme(c: Comando.Alarme) {
+        val hora = Textos.hora(LocalDateTime.now().withHour(c.hora).withMinute(c.minuto))
+        if (pedirAlarme(c)) responder("Alarme pedido ao relógio para $hora.")
+        else responder("Não consegui falar com o aplicativo de relógio.", fechar = false)
+    }
+
+    private fun pedirAlarme(c: Comando.Alarme): Boolean {
         val i = Intent(AlarmClock.ACTION_SET_ALARM)
             .putExtra(AlarmClock.EXTRA_HOUR, c.hora).putExtra(AlarmClock.EXTRA_MINUTES, c.minuto)
             .putExtra(AlarmClock.EXTRA_MESSAGE, "Assistente").putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-        val hora = Textos.hora(LocalDateTime.now().withHour(c.hora).withMinute(c.minuto))
-        try {
-            startActivity(i)
-            responder("Alarme pedido ao relógio para $hora.")
-        } catch (e: RuntimeException) { // sem app de relógio, ou relógio que recusa o pedido
-            responder("Não consegui falar com o aplicativo de relógio.", fechar = false)
-        }
+        // Falha quando não há app de relógio ou ele recusa o pedido.
+        return runCatching { startActivity(i) }.isSuccess
     }
 
-    private fun ligar(nome: String) = comPermissao(READ_CONTACTS, CALL_PHONE, falta = "Preciso das permissões de contatos e telefone para ligar.") {
+    private fun ligar(nome: String, confirmar: Boolean = false) = comPermissao(READ_CONTACTS, CALL_PHONE, falta = "Preciso das permissões de contatos e telefone para ligar.") {
         val digitos = nome.filter { it.isDigit() }
         if (digitos.length >= 3 && nome.none { it.isLetter() }) {
             escolher("Ligar para este número?", listOf(Contato("", digitos)))
         } else when (val r = Contatos.procurar(nome, contatos())) {
-            is Contatos.Resultado.Unico -> chamar(r.contato)
+            is Contatos.Resultado.Unico -> if (confirmar) escolher("É este contato?", listOf(r.contato)) else chamar(r.contato)
             is Contatos.Resultado.Varios -> escolher(if (r.opcoes.size == 1) "É este contato?" else "Qual deles?", r.opcoes)
             Contatos.Resultado.Nenhum -> responder("Não encontrei $nome nos seus contatos.", fechar = false)
         }
@@ -254,6 +368,7 @@ class VozActivity : Activity() {
 
     private fun escolher(pergunta: String, lista: List<Contato>) {
         status.text = pergunta
+        recuarOnda(true)
         onda.falar()
         voz.falar(pergunta) { onda.descansar() }
         lista.forEach { c ->

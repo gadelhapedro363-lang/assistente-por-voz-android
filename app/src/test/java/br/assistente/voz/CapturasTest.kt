@@ -6,7 +6,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.View.MeasureSpec.EXACTLY
 import android.view.View.MeasureSpec.makeMeasureSpec
-import android.widget.LinearLayout
 import android.widget.ScrollView
 import org.junit.Assert.*
 import org.junit.Test
@@ -29,9 +28,20 @@ class CapturasTest {
 
     @org.junit.Before fun semRede() { Atualizador.buscar = { throw java.io.IOException("teste") } }
 
-    private fun salvar(nome: String, v: View, altura: Int = v.height) {
-        val b = Bitmap.createBitmap(v.width, altura, Bitmap.Config.ARGB_8888)
-        v.draw(Canvas(b))
+    /** Copia a janela com aceleração gráfica: é o que mostra o desfoque. */
+    private fun salvar(nome: String, a: android.app.Activity) {
+        val d = a.window.decorView
+        val b = Bitmap.createBitmap(d.width, d.height, Bitmap.Config.ARGB_8888)
+        var r = -1
+        android.view.PixelCopy.request(a.window, b, { r = it }, android.os.Handler(android.os.Looper.getMainLooper()))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(android.view.PixelCopy.SUCCESS, r)
+        gravar(nome, b)
+    }
+
+    private fun salvar(nome: String, v: View) = gravar(nome, Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888).also { v.draw(Canvas(it)) })
+
+    private fun gravar(nome: String, b: Bitmap) {
         val pasta = System.getenv("CAPTURAS") ?: return
         File(pasta, "$nome.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -45,14 +55,17 @@ class CapturasTest {
             Dados(app).novoLembrete("Dentista", hoje.plusDays(1).atTime(15, 30))
             Dados(app).novoLembrete("Buscar os documentos da reunião no escritório", hoje.plusDays(4).atTime(14, 0))
         }
-        val d = Robolectric.buildActivity(MainActivity::class.java).setup().get().window.decorView
-        val s = generateSequence(listOf(d)) { l -> l.flatMap { v -> (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).map(g::getChildAt) }.orEmpty() }.ifEmpty { null } }
-            .flatten().filterIsInstance<ScrollView>().first()
-        val conteudo = s.getChildAt(0) as LinearLayout
-        assertEquals("nada passa da largura da tela", d.width, conteudo.width)
-        conteudo.setBackgroundColor(app.getColor(R.color.fundo))
-        salvar(nome, conteudo)
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().visible().get()
+        val s = achar(a.window.decorView, ScrollView::class.java)!!
+        assertEquals("nada passa da largura da tela", s.width, s.getChildAt(0).width)
+        salvar(nome, a)
+        s.scrollTo(0, app.dp(330))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        salvar("$nome-rolada", a)
     }
+
+    private fun <T : View> achar(v: View, c: Class<T>): T? =
+        if (c.isInstance(v)) c.cast(v) else (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { achar(g.getChildAt(it), c) } }
 
     @Test fun principalClara() = principal("principal-clara", true)
     @Test @Config(qualifiers = "+night") fun principalEscura() = principal("principal-escura", true)
@@ -66,12 +79,18 @@ class CapturasTest {
         campo<android.widget.TextView>("status").text = "Pode falar…"
         campo<android.widget.TextView>("ouvido").text = "me lembre de pagar a luz"
         shadowOf(android.os.Looper.getMainLooper()).idle()
-        salvar("voz-ouvindo", a.window.decorView)
+        val o = campo<Onda>("onda")
+        val meio = IntArray(2).also(o::getLocationInWindow)[1] + o.height / 2
+        assertEquals("onda no centro da tela", a.window.decorView.height / 2f, meio.toFloat(), 2f)
+        o.ouvir(8f)
+        repeat(20) { salvar("voz-ouvindo", a); Thread.sleep(10) }
+        o.descansar()
         val m = VozActivity::class.java.getDeclaredMethod("escolher", String::class.java, List::class.java).apply { isAccessible = true }
         m.invoke(a, "Qual deles?", listOf(Contato("Maria Silva", "(11) 99999-0001", "Celular"), Contato("Maria Souza", "(11) 99999-0002", "Trabalho")))
         campo<android.widget.TextView>("ouvido").text = "“ligar para Maria”"
         shadowOf(android.os.Looper.getMainLooper()).idle()
-        salvar("voz-escolha", a.window.decorView)
+        campo<Onda>("onda").run { animate().cancel(); alpha = 0.25f }
+        salvar("voz-escolha", a)
     }
 
     @Test fun widgets() {

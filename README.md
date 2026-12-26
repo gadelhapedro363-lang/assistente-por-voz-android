@@ -28,9 +28,15 @@ Ele barra apps baixados da internet que pedem acesso às notificações. Use **M
 Se o nome falado não for exatamente o do contato, o app mostra as opções e espera você tocar.
 
 ## Privacidade
-- Não envia nem responde mensagens. Não tem permissão de SMS nem de acessibilidade. A internet serve só para baixar a atualização do próprio app. Um teste automático confere isso a cada versão.
+- Não envia nem responde mensagens. Não tem permissão de SMS nem de acessibilidade. A internet serve para baixar a atualização do próprio app e, se você ligar, para a inteligência. Um teste automático confere isso a cada versão.
 - Das notificações, usa só o nome de quem escreveu. Guarda nome, aplicativo e horário por 48 horas, apenas no celular.
 - A voz vira texto pelo reconhecimento do próprio celular (normalmente do Google), que pode usar a internet.
+
+## Inteligência (opcional)
+Com ela ligada, o que não é uma frase pronta vai para o Claude, da Anthropic: conversa livre, pesquisa na internet, rascunhos e ações como criar lembretes. Você cola a sua chave de `platform.claude.com` no app; ela fica cifrada no celular e **nunca** deve ser colocada neste repositório.
+- É pago por uso na sua conta da Anthropic. O app mostra uma estimativa do gasto do mês.
+- O texto do pedido e, quando ele precisar, seus lembretes e o nome de quem mandou mensagem vão para a Anthropic. A lista de contatos não vai.
+- Ele não consegue enviar mensagens, e ligações sempre esperam o seu toque.
 
 ## Limites
 - Se o WhatsApp esconder o nome na notificação, o app não consegue saber quem escreveu.

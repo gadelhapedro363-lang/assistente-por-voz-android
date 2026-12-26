@@ -36,7 +36,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
     testOptions {
         unitTests.isIncludeAndroidResources = true
-        unitTests.all { it.maxParallelForks = 2 }
+        unitTests.all { it.maxParallelForks = 2; it.systemProperty("robolectric.pixelCopyRenderMode", "hardware") }
     }
 }
 dependencies {

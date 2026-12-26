@@ -45,25 +45,27 @@ object Interprete {
     private val verbosEnviar = setOf("manda", "mandar", "mande", "envia", "enviar", "envie", "responde", "responder", "responda", "escreve", "escrever", "escreva")
     private val podeSeguirHora = setOf("hora", "horas", "e", "da", "de", "do", "para", "pra", "hoje", "amanha", "em", "no", "na", "que", "depois", "dia") + dias.keys
 
-    fun interpretar(texto: String, agora: LocalDateTime): Comando {
+    /** Com [ia] ligada, só fica com o que é claramente um comando; o resto vai para a inteligência. */
+    fun interpretar(texto: String, agora: LocalDateTime, ia: Boolean = false): Comando {
         val orig = texto.trim().split(Regex("[\\s,;!?]+")).map { it.trim('.', ':', '"') }.filter { it.isNotEmpty() }
             .dropWhile { normalizar(it) in cortesia }
             .let { if (it.size > 2 && normalizar(it.takeLast(2).joinToString(" ")) == "por favor") it.dropLast(2) else it }
         val t = orig.map(::normalizar)
         if (t.isEmpty()) return Comando.Desconhecido(texto)
 
-        val quem = "quem" in t && t.any { it == "mandou" || it == "escreveu" || it.startsWith("mensage") }
+        val curto = !ia || t.size <= 5
+        val quem = "quem" in t && (t.any { it.startsWith("mensage") } || curto && t.any { it == "mandou" || !ia && it == "escreveu" })
         val gatilho = if (quem) 0 else tamanhoGatilhoLembrete(t)
         if (gatilho > 0) return lembrete(orig.drop(gatilho), t.drop(gatilho), agora, texto)
-        if (!quem && t.any { it in verbosEnviar } && t.any { it.startsWith("mensage") || it.startsWith("whats") || it == "zap" || it == "sms" })
+        if (!quem && !(ia && t.any { it.startsWith("escrev") }) && t.any { it in verbosEnviar } && t.any { it.startsWith("mensage") || it.startsWith("whats") || it == "zap" || it == "sms" })
             return Comando.PedidoDeEnvio
-        if (t.any { it.startsWith("alarme") || it == "despertador" || it.startsWith("acord") || it == "despertar" || it == "desperte" })
+        if (t.any { it.startsWith("alarme") || it == "despertador" || it in setOf("acorda", "acorde", "acordar") || it == "despertar" || it == "desperte" })
             return alarme(t, agora, texto)
-        if (quem || t.any { it.startsWith("mensage") }) return Comando.QuemMandou
-        if ("resumo" in t) return Comando.Resumo
+        if (quem || curto && t.any { it.startsWith("mensage") }) return Comando.QuemMandou
+        if ("resumo" in t && (!ia || t.size <= 2 || "dia" in t && curto)) return Comando.Resumo
 
         val v = t.indexOfFirst { it in verbosLigar }
-        if (v in 0..2) {
+        if (v in 0..2 && t[0] !in setOf("como", "qual", "quem", "que", "o", "quando", "onde")) {
             var resto = orig.drop(v + 1)
             while (resto.isNotEmpty() && normalizar(resto[0]) in setOf("para", "pra", "pro", "com", "o", "a", "ao")) resto = resto.drop(1)
             while (resto.isNotEmpty() && normalizar(resto.last()) == "agora") resto = resto.dropLast(1)

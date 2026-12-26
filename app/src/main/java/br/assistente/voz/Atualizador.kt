@@ -13,7 +13,7 @@ import java.net.URL
 
 data class Versao(val numero: Int, val novidades: String, val link: String)
 
-/** Único lugar do app que usa a internet: só baixa a versão nova do próprio app, nunca envia dados. */
+/** Só baixa a versão nova do próprio app; nunca envia dados. */
 object Atualizador {
     private const val ENDERECO = "https://api.github.com/repos/gadelhapedro363-lang/assistente-por-voz-android/releases/latest"
     private const val ORIGEM = "https://github.com/gadelhapedro363-lang/assistente-por-voz-android/releases/download/"

@@ -11,11 +11,11 @@
         <item name="android:colorAccent">@color/papaia</item>
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
-        <item name="android:backgroundDimEnabled">true</item>
-        <item name="android:backgroundDimAmount">0.55</item>
+        <item name="android:backgroundDimEnabled">false</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
-        <item name="android:navigationBarColor">@color/petroleo</item>
-        <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast" xmlns:tools="http://schemas.android.com/tools" tools:targetApi="29">false</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Toast</item>
         <item name="android:fontFamily">@font/gabarito_regular</item>
     </style>
 </resources>
