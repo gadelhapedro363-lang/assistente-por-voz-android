@@ -1,0 +1,8 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_raiz" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_fundo" android:contentDescription="Falar com o assistente"
+    android:gravity="center_vertical" android:orientation="horizontal" android:paddingStart="24dp" android:paddingEnd="24dp">
+    <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:fontFamily="@font/gabarito_forte" android:maxLines="1" android:text="Toque e fale" android:textColor="#FFFFFF" android:textSize="18sp" />
+    <ImageView android:layout_width="96dp" android:layout_height="32dp" android:importantForAccessibility="no" android:src="@drawable/ic_onda" />
+</LinearLayout>

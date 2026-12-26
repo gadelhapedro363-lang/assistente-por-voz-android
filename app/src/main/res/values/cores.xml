@@ -1,0 +1,12 @@
+<resources>
+    <color name="petroleo">#0C3B44</color>
+    <color name="papaia">#FF9A6B</color>
+    <color name="fundo">#EEF3F2</color>
+    <color name="tinta">#0B2A30</color>
+    <color name="nevoa">#4F6B70</color>
+    <color name="linha">#D3DEDC</color>
+    <color name="pronto">#1B7263</color>
+    <color name="branco">#FFFFFF</color>
+    <color name="claro">#B4CDCF</color>
+    <color name="petroleo_claro">#1B505A</color>
+</resources>

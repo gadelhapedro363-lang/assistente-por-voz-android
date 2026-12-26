@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Versão leve: sem acesso às notificações, permissão que o Play Protect bloqueia em apps baixados da internet. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <service android:name=".OuvinteNotificacoes" tools:node="remove" />
+    </application>
+</manifest>
